@@ -9,7 +9,7 @@ export type SavedComponent = {
   edges: import("@xyflow/react").Edge[];
   inputs: Port[];
   outputs: Port[];
-  sourceSeedNodeId?: string;
+  lastOutputs?: [string, boolean][];
 };
 
 export function ComponentNode({ data }: NodeProps) {

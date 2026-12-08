@@ -2,7 +2,6 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
-  ViewportPortal,
   useReactFlow,
   addEdge,
   applyNodeChanges,
@@ -104,13 +103,17 @@ const NODE_DIMENSIONS: Record<string, { width: number; height: number }> = {
 };
 const DEFAULT_DIMENSION = { width: 148.5, height: 108 };
 const COMPONENT_DIMENSION = { width: 132, height: 132 };
-const WORKSPACE_STORAGE_KEY = "circuit-workspace-v1";
+const WORKSPACE_STORAGE_KEY = "circuit-workspace-pages-v2";
 
 const initialSimulation = simulateCircuitWithComponents([], []);
 
 type PersistedWorkspace = {
   nodes: Node[];
   edges: Edge[];
+  rootNodes: Node[];
+  rootEdges: Edge[];
+  rootLastOutputs: [string, boolean][];
+  activePageId: string | null;
   savedComponents: SavedComponent[];
   lastOutputs: [string, boolean][];
 };
@@ -119,6 +122,10 @@ function loadWorkspace(): PersistedWorkspace {
   const emptyWorkspace = {
     nodes: initialSimulation.nodes,
     edges: initialSimulation.edges,
+    rootNodes: initialSimulation.nodes,
+    rootEdges: initialSimulation.edges,
+    rootLastOutputs: [],
+    activePageId: null,
     savedComponents: [] as SavedComponent[],
     lastOutputs: [] as [string, boolean][],
   };
@@ -133,6 +140,17 @@ function loadWorkspace(): PersistedWorkspace {
         edges: Array.isArray(parsed.edges)
           ? parsed.edges
           : emptyWorkspace.edges,
+        rootNodes: Array.isArray(parsed.rootNodes)
+          ? parsed.rootNodes
+          : emptyWorkspace.rootNodes,
+        rootEdges: Array.isArray(parsed.rootEdges)
+          ? parsed.rootEdges
+          : emptyWorkspace.rootEdges,
+        rootLastOutputs: Array.isArray(parsed.rootLastOutputs)
+          ? parsed.rootLastOutputs
+          : [],
+        activePageId:
+          typeof parsed.activePageId === "string" ? parsed.activePageId : null,
         savedComponents: Array.isArray(parsed.savedComponents)
           ? parsed.savedComponents
           : emptyWorkspace.savedComponents,
@@ -172,7 +190,7 @@ function getConnectedCircuit(seedNodeId: string, nodes: Node[], edges: Edge[]) {
   return {
     nodes: nodes.filter((node) => nodeIds.has(node.id)),
     edges: edges.filter(
-      (edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target),
+      (edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target)
     ),
   };
 }
@@ -182,7 +200,7 @@ function createComponentSnapshot(
   name: string,
   seedNodeId: string,
   nodes: Node[],
-  edges: Edge[],
+  edges: Edge[]
 ): SavedComponent {
   const circuit = getConnectedCircuit(seedNodeId, nodes, edges);
   const minX = Math.min(...circuit.nodes.map((node) => node.position.x));
@@ -190,7 +208,6 @@ function createComponentSnapshot(
   return {
     id,
     name,
-    sourceSeedNodeId: seedNodeId,
     nodes: circuit.nodes.map((node) => ({
       ...node,
       selected: false,
@@ -217,12 +234,46 @@ function createComponentSnapshot(
   };
 }
 
+function updateComponentPage(
+  component: SavedComponent,
+  nodes: Node[],
+  edges: Edge[]
+): SavedComponent {
+  const normalizedEdges = edges.map((edge) => ({
+    ...edge,
+    style: undefined,
+    className: undefined,
+  }));
+  return {
+    ...component,
+    nodes: nodes.map((node) => ({
+      ...node,
+      selected: false,
+      dragging: false,
+      data: { ...node.data, value: false, isOscillating: false },
+    })),
+    edges: normalizedEdges,
+    inputs: nodes
+      .filter((node) => node.type === "input" || node.type === "clock")
+      .map((node) => ({
+        id: node.id,
+        label: String(node.type === "clock" ? "CLK" : node.data?.label || "IN"),
+      })),
+    outputs: nodes
+      .filter((node) => node.type === "output")
+      .map((node) => ({
+        id: node.id,
+        label: String(node.data?.label || "OUT"),
+      })),
+  };
+}
+
 function attachLatestComponents(
   nodes: Node[],
-  components: SavedComponent[],
+  components: SavedComponent[]
 ): Node[] {
   const componentsById = new Map(
-    components.map((component) => [component.id, component]),
+    components.map((component) => [component.id, component])
   );
   return nodes.map((node) => {
     if (node.type !== "component") return node;
@@ -259,45 +310,65 @@ function removeInvalidComponentEdges(edges: Edge[], nodes: Node[]): Edge[] {
   });
 }
 
-let idCounter = initialWorkspace.nodes.reduce((max, node) => {
+const allInitialNodes = [
+  ...initialWorkspace.nodes,
+  ...initialWorkspace.rootNodes,
+  ...initialWorkspace.savedComponents.flatMap((component) => component.nodes),
+];
+
+let idCounter = allInitialNodes.reduce((max, node) => {
   const match = node.id.match(/_(\d+)$/);
   return match ? Math.max(max, Number(match[1])) : max;
 }, 0);
 
 function CircuitFlow() {
-  const [nodes, setNodes] = useState<Node[]>(initialWorkspace.nodes);
-  const [edges, setEdges] = useState<Edge[]>(initialWorkspace.edges);
+  const initialActivePageId = initialWorkspace.savedComponents.some(
+    (component) => component.id === initialWorkspace.activePageId
+  )
+    ? initialWorkspace.activePageId
+    : null;
+  const [activePageId, setActivePageId] = useState<string | null>(
+    initialActivePageId
+  );
+  const [rootGraph, setRootGraph] = useState({
+    nodes: initialWorkspace.rootNodes,
+    edges: initialWorkspace.rootEdges,
+    lastOutputs: initialWorkspace.rootLastOutputs,
+  });
+  const [nodes, setNodes] = useState<Node[]>(
+    initialActivePageId ? initialWorkspace.nodes : initialWorkspace.rootNodes
+  );
+  const [edges, setEdges] = useState<Edge[]>(
+    initialActivePageId ? initialWorkspace.edges : initialWorkspace.rootEdges
+  );
   const [savedComponents, setSavedComponents] = useState<SavedComponent[]>(
-    initialWorkspace.savedComponents,
+    initialWorkspace.savedComponents
   );
   const liveSavedComponents = useMemo(
     () =>
       savedComponents.map((component) => {
-        const seedNodeId = component.sourceSeedNodeId;
-        if (!seedNodeId || !nodes.some((node) => node.id === seedNodeId)) {
-          return component;
-        }
-        const snapshot = createComponentSnapshot(
-          component.id,
-          component.name,
-          seedNodeId,
-          nodes,
-          edges,
-        );
+        if (component.id !== activePageId) return component;
+        const snapshot = updateComponentPage(component, nodes, edges);
         return JSON.stringify(snapshot) === JSON.stringify(component)
           ? component
           : snapshot;
       }),
-    [edges, nodes, savedComponents],
+    [activePageId, edges, nodes, savedComponents]
   );
   const renderedNodes = useMemo(
     () => attachLatestComponents(nodes, liveSavedComponents),
-    [liveSavedComponents, nodes],
+    [liveSavedComponents, nodes]
   );
   const liveEdges = useMemo(
     () => removeInvalidComponentEdges(edges, renderedNodes),
-    [edges, renderedNodes],
+    [edges, renderedNodes]
   );
+  const isEmptyWorkspace =
+    activePageId === null &&
+    renderedNodes.length === 0 &&
+    liveEdges.length === 0;
+  const hasRootCircuit =
+    rootGraph.nodes.length > 0 || rootGraph.edges.length > 0;
   const [componentMenu, setComponentMenu] = useState<{
     x: number;
     y: number;
@@ -311,7 +382,11 @@ function CircuitFlow() {
   } | null>(null);
   const [clockHzDraft, setClockHzDraft] = useState("1");
   const lastOutputsRef = useRef<Map<string, boolean>>(
-    new Map(initialWorkspace.lastOutputs),
+    new Map(
+      initialActivePageId
+        ? initialWorkspace.lastOutputs
+        : initialWorkspace.rootLastOutputs
+    )
   );
   const { deleteElements, screenToFlowPosition } = useReactFlow();
   const nodesRef = useRef(nodes);
@@ -333,11 +408,18 @@ function CircuitFlow() {
         dragging: false,
       })),
       edges: liveEdges,
+      rootNodes: activePageId === null ? renderedNodes : rootGraph.nodes,
+      rootEdges: activePageId === null ? liveEdges : rootGraph.edges,
+      rootLastOutputs:
+        activePageId === null
+          ? Array.from(lastOutputsRef.current.entries())
+          : rootGraph.lastOutputs,
+      activePageId,
       savedComponents: liveSavedComponents,
       lastOutputs: Array.from(lastOutputsRef.current.entries()),
     };
     localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspace));
-  }, [liveEdges, liveSavedComponents, renderedNodes]);
+  }, [activePageId, liveEdges, liveSavedComponents, renderedNodes, rootGraph]);
 
   const clockConfigKey = JSON.stringify(
     nodes
@@ -345,7 +427,7 @@ function CircuitFlow() {
       .map((node) => ({
         id: node.id,
         hz: Math.max(0.1, Number(node.data?.hz) || 1),
-      })),
+      }))
   );
 
   const saveConnectedComponent = useCallback(
@@ -353,7 +435,7 @@ function CircuitFlow() {
       const connectedCircuit = getConnectedCircuit(
         seedNodeId,
         renderedNodes,
-        liveEdges,
+        liveEdges
       );
       if (connectedCircuit.nodes.length === 0) return;
 
@@ -366,12 +448,12 @@ function CircuitFlow() {
         name.trim(),
         seedNodeId,
         renderedNodes,
-        liveEdges,
+        liveEdges
       );
       setSavedComponents((current) => [...current, component]);
       setElementMenu(null);
     },
-    [liveEdges, renderedNodes],
+    [liveEdges, renderedNodes]
   );
 
   const onNodeContextMenu = useCallback(
@@ -387,7 +469,7 @@ function CircuitFlow() {
         id: node.id,
       });
     },
-    [],
+    []
   );
 
   const onEdgeContextMenu = useCallback(
@@ -400,7 +482,7 @@ function CircuitFlow() {
         id: edge.id,
       });
     },
-    [],
+    []
   );
 
   const toggleInputValues = useCallback((ids: string[]) => {
@@ -410,14 +492,14 @@ function CircuitFlow() {
       idsToToggle.has(node.id) &&
       (node.type === "input" || node.type === "clock")
         ? { ...node, data: { ...node.data, value: !node.data?.value } }
-        : node,
+        : node
     );
     if (updatedNodes.every((node, index) => node === currentNodes[index]))
       return;
     const result = simulateCircuitWithComponents(
       updatedNodes,
       edgesRef.current,
-      lastOutputsRef.current,
+      lastOutputsRef.current
     );
     lastOutputsRef.current = result.outputs;
     nodesRef.current = result.nodes;
@@ -428,7 +510,7 @@ function CircuitFlow() {
 
   const toggleInputValue = useCallback(
     (id: string) => toggleInputValues([id]),
-    [toggleInputValues],
+    [toggleInputValues]
   );
 
   useEffect(() => {
@@ -464,17 +546,35 @@ function CircuitFlow() {
     return () => window.clearTimeout(timer);
   }, [clockConfigKey, toggleInputValues]);
 
-  const DeleteComponent = useCallback((componentId: string) => {
-    setSavedComponents((current) =>
-      current.filter((component) => component.id !== componentId),
-    );
-  }, []);
+  const DeleteComponent = useCallback(
+    (componentId: string) => {
+      const remaining = liveSavedComponents.filter(
+        (component) => component.id !== componentId
+      );
+      setSavedComponents(remaining);
+      if (activePageId === componentId) {
+        const result = simulateCircuitWithComponents(
+          rootGraph.nodes,
+          rootGraph.edges,
+          new Map(rootGraph.lastOutputs)
+        );
+        lastOutputsRef.current = result.outputs;
+        nodesRef.current = result.nodes;
+        edgesRef.current = result.edges;
+        setNodes(result.nodes);
+        setEdges(result.edges);
+        setActivePageId(null);
+      }
+      setComponentMenu(null);
+    },
+    [activePageId, liveSavedComponents, rootGraph]
+  );
 
   const renameComponent = useCallback((componentId: string, name: string) => {
     setSavedComponents((current) =>
       current.map((component) =>
-        component.id === componentId ? { ...component, name } : component,
-      ),
+        component.id === componentId ? { ...component, name } : component
+      )
     );
   }, []);
 
@@ -485,18 +585,18 @@ function CircuitFlow() {
         const removedNodeIds = new Set(
           changes
             .filter((change) => change.type === "remove")
-            .map((change) => change.id),
+            .map((change) => change.id)
         );
         if (removedNodeIds.size > 0) {
           const remainingEdges = liveEdges.filter(
             (edge) =>
               !removedNodeIds.has(edge.source) &&
-              !removedNodeIds.has(edge.target),
+              !removedNodeIds.has(edge.target)
           );
           const result = simulateCircuitWithComponents(
             attachLatestComponents(nextNodes, liveSavedComponents),
             remainingEdges,
-            lastOutputsRef.current,
+            lastOutputsRef.current
           );
           lastOutputsRef.current = result.outputs;
           setEdges(result.edges);
@@ -505,7 +605,7 @@ function CircuitFlow() {
         return nextNodes;
       });
     },
-    [liveEdges, liveSavedComponents],
+    [liveEdges, liveSavedComponents]
   );
 
   const onEdgesChange: OnEdgesChange = useCallback(
@@ -515,7 +615,7 @@ function CircuitFlow() {
         const result = simulateCircuitWithComponents(
           renderedNodes,
           nextEdges,
-          lastOutputsRef.current,
+          lastOutputsRef.current
         );
         lastOutputsRef.current = result.outputs;
         nodesRef.current = result.nodes;
@@ -527,7 +627,7 @@ function CircuitFlow() {
       edgesRef.current = nextEdges;
       setEdges(nextEdges);
     },
-    [liveEdges, renderedNodes],
+    [liveEdges, renderedNodes]
   );
 
   const onConnect: OnConnect = useCallback(
@@ -536,7 +636,7 @@ function CircuitFlow() {
       const result = simulateCircuitWithComponents(
         renderedNodes,
         nextEdges,
-        lastOutputsRef.current,
+        lastOutputsRef.current
       );
       lastOutputsRef.current = result.outputs;
       nodesRef.current = result.nodes;
@@ -544,7 +644,7 @@ function CircuitFlow() {
       setNodes(result.nodes);
       setEdges(result.edges);
     },
-    [liveEdges, renderedNodes],
+    [liveEdges, renderedNodes]
   );
 
   const onDragStart = (event: React.DragEvent, type: string) => {
@@ -577,9 +677,10 @@ function CircuitFlow() {
 
       const savedComponent = type.startsWith("component:")
         ? liveSavedComponents.find(
-            (component) => component.id === type.slice("component:".length),
+            (component) => component.id === type.slice("component:".length)
           )
         : undefined;
+      if (savedComponent && savedComponent.id === activePageId) return;
       const nodeType = savedComponent ? "component" : type;
       if (!savedComponent && !(type in nodeTypes)) return;
       const dim = savedComponent
@@ -604,7 +705,7 @@ function CircuitFlow() {
       const result = simulateCircuitWithComponents(
         nextNodes,
         liveEdges,
-        lastOutputsRef.current,
+        lastOutputsRef.current
       );
       lastOutputsRef.current = result.outputs;
       nodesRef.current = result.nodes;
@@ -612,89 +713,150 @@ function CircuitFlow() {
       setNodes(result.nodes);
       setEdges(result.edges);
     },
-    [renderedNodes, liveEdges, liveSavedComponents, screenToFlowPosition],
+    [
+      activePageId,
+      renderedNodes,
+      liveEdges,
+      liveSavedComponents,
+      screenToFlowPosition,
+    ]
   );
 
-  const componentGroups = liveSavedComponents.flatMap((component) => {
-    const seedNodeId = component.sourceSeedNodeId;
-    if (!seedNodeId || !nodes.some((node) => node.id === seedNodeId)) return [];
-    const circuit = getConnectedCircuit(seedNodeId, nodes, edges);
-    if (circuit.nodes.length === 0) return [];
+  const openPage = useCallback(
+    (pageId: string | null) => {
+      if (pageId === activePageId) return;
 
-    const bounds = circuit.nodes.reduce(
-      (rect, node) => {
-        const width =
-          node.measured?.width ??
-          node.width ??
-          NODE_DIMENSIONS[node.type ?? ""]?.width ??
-          (node.type === "component"
-            ? COMPONENT_DIMENSION.width
-            : DEFAULT_DIMENSION.width);
-        const height =
-          node.measured?.height ??
-          node.height ??
-          NODE_DIMENSIONS[node.type ?? ""]?.height ??
-          (node.type === "component"
-            ? COMPONENT_DIMENSION.height
-            : DEFAULT_DIMENSION.height);
-        return {
-          left: Math.min(rect.left, node.position.x),
-          top: Math.min(rect.top, node.position.y),
-          right: Math.max(rect.right, node.position.x + width),
-          bottom: Math.max(rect.bottom, node.position.y + height),
-        };
-      },
-      { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
+      const currentOutputs = Array.from(lastOutputsRef.current.entries());
+      let nextComponents = liveSavedComponents.map((component) =>
+        component.id === activePageId
+          ? { ...component, lastOutputs: currentOutputs }
+          : component
+      );
+
+      if (activePageId === null) {
+        setRootGraph({
+          nodes: renderedNodes,
+          edges: liveEdges,
+          lastOutputs: currentOutputs,
+        });
+      } else {
+        setSavedComponents(nextComponents);
+      }
+
+      let targetNodes: Node[];
+      let targetEdges: Edge[];
+      let targetOutputs: [string, boolean][];
+      if (pageId === null) {
+        targetNodes = rootGraph.nodes;
+        targetEdges = rootGraph.edges;
+        targetOutputs = rootGraph.lastOutputs;
+      } else {
+        const page = nextComponents.find(
+          (component) => component.id === pageId
+        );
+        targetNodes = page?.nodes ?? [];
+        targetEdges = page?.edges ?? [];
+        targetOutputs = page?.lastOutputs ?? [];
+      }
+
+      const targetRenderedNodes = attachLatestComponents(
+        targetNodes,
+        nextComponents
+      );
+      const validEdges = removeInvalidComponentEdges(
+        targetEdges,
+        targetRenderedNodes
+      );
+      const result = simulateCircuitWithComponents(
+        targetRenderedNodes,
+        validEdges,
+        new Map(targetOutputs)
+      );
+      if (pageId === null) {
+        setRootGraph({
+          nodes: result.nodes,
+          edges: result.edges,
+          lastOutputs: Array.from(result.outputs.entries()),
+        });
+      } else {
+        nextComponents = nextComponents.map((component) =>
+          component.id === pageId
+            ? {
+                ...component,
+                nodes: result.nodes,
+                edges: result.edges,
+                lastOutputs: Array.from(result.outputs.entries()),
+              }
+            : component
+        );
+      }
+      lastOutputsRef.current = result.outputs;
+      nodesRef.current = result.nodes;
+      edgesRef.current = result.edges;
+      setNodes(result.nodes);
+      setEdges(result.edges);
+      setSavedComponents(nextComponents);
+      setActivePageId(pageId);
+      setComponentMenu(null);
+      setElementMenu(null);
+    },
+    [activePageId, liveEdges, liveSavedComponents, renderedNodes, rootGraph]
+  );
+
+  const createNewComponent = useCallback(() => {
+    const currentOutputs = Array.from(lastOutputsRef.current.entries());
+    let nextComponents = liveSavedComponents.map((component) =>
+      component.id === activePageId
+        ? { ...component, lastOutputs: currentOutputs }
+        : component
     );
-    const padding = 24;
-    const titleHeight = 30;
-    return [
-      {
-        id: component.id,
-        name: component.name,
-        left: bounds.left - padding,
-        top: bounds.top - padding - titleHeight,
-        width: bounds.right - bounds.left + padding * 2,
-        height: bounds.bottom - bounds.top + padding * 2 + titleHeight,
-      },
-    ];
-  });
+    if (activePageId === null) {
+      setRootGraph({
+        nodes: renderedNodes,
+        edges: liveEdges,
+        lastOutputs: currentOutputs,
+      });
+    }
+
+    const component: SavedComponent = {
+      id: `component_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name: "新規コンポーネント",
+      nodes: [],
+      edges: [],
+      inputs: [],
+      outputs: [],
+      lastOutputs: [],
+    };
+    nextComponents = [...nextComponents, component];
+    setSavedComponents(nextComponents);
+    setNodes([]);
+    setEdges([]);
+    nodesRef.current = [];
+    edgesRef.current = [];
+    lastOutputsRef.current = new Map();
+    setActivePageId(component.id);
+    setComponentMenu(null);
+    setElementMenu(null);
+  }, [activePageId, liveEdges, liveSavedComponents, renderedNodes]);
 
   return (
     <CircuitContext.Provider value={{ toggleInputValue }}>
-      <div
-        onClick={() => {
-          setElementMenu(null);
-          setComponentMenu(null);
-        }}
-      >
-        <div className="bg-gray-200 w-full h-[10vh] overflow-x-auto select-none border-b border-gray-300">
-          <div className="inline-flex h-full gap-4 p-4 items-center">
-            {TOOLBAR_ITEMS.map((item) => (
-              <div
-                key={item.type}
-                title={item.label}
-                className="inline-flex flex-col items-center justify-center w-[10vh] h-[8vh] p-2 cursor-grab active:cursor-grabbing hover:bg-gray-300 rounded transition-colors"
-                draggable
-                onDragStart={(e) => onDragStart(e, item.type)}
+      <div className="flex h-screen w-full overflow-hidden bg-white">
+        <aside className="flex w-60 shrink-0 flex-col border-r border-gray-300 bg-gray-50">
+          <div className="flex-1 overflow-y-auto">
+            {hasRootCircuit && (
+              <button
+                type="button"
+                className={`flex w-full items-center rounded text-left text-sm hover:bg-gray-200 ${activePageId === null ? "bg-gray-200 font-semibold" : "text-gray-700"}`}
+                onClick={() => openPage(null)}
               >
-                {item.icon ? (
-                  <img
-                    src={item.icon}
-                    alt={item.label}
-                    className="w-full h-full object-contain pointer-events-none"
-                    draggable={false}
-                  />
-                ) : (
-                  item.preview
-                )}
-              </div>
-            ))}
+                回路
+              </button>
+            )}
             {liveSavedComponents.map((component) => (
               <div
                 key={component.id}
-                title={component.name}
-                className="inline-flex h-[8vh] w-[10vh] shrink-0 cursor-grab items-center justify-center rounded border-2 border-gray-700 bg-white p-2 text-center text-xs font-semibold text-gray-800 hover:bg-gray-100 active:cursor-grabbing"
+                className={`mb-1 flex items-center rounded hover:bg-gray-200 ${activePageId === component.id ? "bg-gray-200" : ""}`}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   setComponentMenu({
@@ -703,180 +865,232 @@ function CircuitFlow() {
                     componentId: component.id,
                   });
                 }}
-                draggable
-                onDragStart={(event) =>
-                  onDragStart(event, `component:${component.id}`)
-                }
               >
-                <span className="line-clamp-3">{component.name}</span>
-              </div>
-            ))}
-            {componentMenu && (
-              <div
-                className="fixed z-[1000] min-w-48 rounded border border-gray-300 bg-white py-1 shadow-lg"
-                style={{ left: componentMenu.x, top: componentMenu.y }}
-                onContextMenu={(event) => event.preventDefault()}
-                onClick={(event) => event.stopPropagation()}
-              >
+                <input
+                  aria-label={`${component.name} の名前`}
+                  className="nodrag min-w-0 flex-none w-40 rounded bg-transparent px-3 py-2 text-left text-sm text-gray-700 outline-none focus:bg-white focus:ring-1 focus:ring-indigo-400"
+                  value={component.name}
+                  onChange={(event) =>
+                    renameComponent(component.id, event.target.value)
+                  }
+                  onClick={() => openPage(component.id)}
+                  title={
+                    activePageId === component.id
+                      ? "編集中"
+                      : "クリックで開く・名前を編集"
+                  }
+                />
                 <button
                   type="button"
-                  className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-100"
-                  onClick={() => {
-                    DeleteComponent(componentMenu.componentId);
-                    setComponentMenu(null);
-                  }}
-                >
-                  削除
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-        <div
-          className="w-full h-[90vh]"
-          onDragOver={onDragOver}
-          onDrop={onDrop}
-        >
-          <ReactFlow
-            nodeTypes={nodeTypes}
-            nodes={renderedNodes}
-            edges={liveEdges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onNodeContextMenu={onNodeContextMenu}
-            onEdgeContextMenu={onEdgeContextMenu}
-            onPaneClick={() => {
-              setElementMenu(null);
-              setComponentMenu(null);
-            }}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-          >
-            <ViewportPortal>
-              {componentGroups.map((group) => (
-                <div
-                  key={group.id}
-                  className="pointer-events-none absolute rounded-xl border-2 border-dashed border-indigo-500/80"
-                  style={{
-                    left: group.left,
-                    top: group.top,
-                    width: group.width,
-                    height: group.height,
-                    zIndex: 0,
-                  }}
-                >
-                  <input
-                    aria-label="コンポーネント名"
-                    className="nodrag nopan pointer-events-auto absolute -top-10 left-3 w-40 px-2 py-1 text-xl font-semibold hover:border hover:border-gray-300 text-indigo-500 focus:border-indigo-500 focus:outline-none"
-                    value={group.name}
-                    onChange={(event) =>
-                      renameComponent(group.id, event.target.value)
+                  aria-label={`${component.name} をドラッグして配置`}
+                  className="nodrag shrink-0 cursor-grab flex-1 px-2 py-2 text-gray-500 hover:text-gray-800 active:cursor-grabbing"
+                  draggable={activePageId !== component.id}
+                  title={
+                    activePageId === component.id
+                      ? "編集中"
+                      : "ドラッグして配置"
+                  }
+                  onClick={() => openPage(component.id)}
+                  onDragStart={(event) => {
+                    if (activePageId === component.id) {
+                      event.preventDefault();
+                      return;
                     }
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  />
-                </div>
-              ))}
-            </ViewportPortal>
-          </ReactFlow>
-          {elementMenu && (
+                    const row = event.currentTarget.parentElement;
+                    if (row) {
+                      const bounds = row.getBoundingClientRect();
+                      event.dataTransfer.setDragImage(
+                        row,
+                        event.clientX - bounds.left,
+                        event.clientY - bounds.top
+                      );
+                    }
+                    onDragStart(event, `component:${component.id}`);
+                  }}
+                ></button>
+              </div>
+            ))}
+          </div>
+          <div className="p-3">
+            <button
+              type="button"
+              className="w-full rounded border border-gray-300 bg-indigo-400 px-3 py-2 text-sm text-white hover:bg-indigo-500"
+              onClick={createNewComponent}
+            >
+              新しいコンポーネント
+            </button>
+          </div>
+          {componentMenu && (
             <div
               className="fixed z-[1000] min-w-48 rounded border border-gray-300 bg-white py-1 shadow-lg"
-              style={{ left: elementMenu.x, top: elementMenu.y }}
+              style={{ left: componentMenu.x, top: componentMenu.y }}
               onContextMenu={(event) => event.preventDefault()}
               onClick={(event) => event.stopPropagation()}
             >
-              {elementMenu.targetType === "node" &&
-                renderedNodes.find(
-                  (node) => node.id === elementMenu.id && node.type === "clock",
-                ) && (
-                  <form
-                    className="border-b border-gray-200 px-3 py-2"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const hz = Number(clockHzDraft);
-                      if (!Number.isFinite(hz) || hz <= 0) return;
-                      setNodes((currentNodes) =>
-                        currentNodes.map((node) =>
-                          node.id === elementMenu.id
-                            ? {
-                                ...node,
-                                data: {
-                                  ...node.data,
-                                  hz: Math.min(100, Math.max(0.1, hz)),
-                                },
-                              }
-                            : node,
-                        ),
-                      );
-                      setElementMenu(null);
-                    }}
-                  >
-                    <label className="mb-1 block text-xs font-medium text-gray-700">
-                      周波数 (Hz)
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="number"
-                        min="0.1"
-                        max="100"
-                        step="0.1"
-                        value={clockHzDraft}
-                        onChange={(event) =>
-                          setClockHzDraft(event.target.value)
-                        }
-                        className="nodrag w-24 rounded border border-gray-300 px-2 py-1 text-sm"
-                      />
-                      <button
-                        type="submit"
-                        className="rounded bg-gray-800 px-2 py-1 text-xs text-white hover:bg-gray-700"
-                      >
-                        OK
-                      </button>
-                    </div>
-                  </form>
-                )}
               <button
                 type="button"
                 className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-100"
-                onClick={() => {
-                  // react flowの画面内から、選択したノードまたはエッジのみ削除
-                  deleteElements({
-                    nodes:
-                      elementMenu.targetType === "node"
-                        ? renderedNodes.filter(
-                            (node) => node.id === elementMenu.id,
-                          )
-                        : [],
-                    edges:
-                      elementMenu.targetType === "edge"
-                        ? liveEdges.filter((edge) => edge.id === elementMenu.id)
-                        : [],
-                  });
-                  setElementMenu(null);
-                }}
+                onClick={() => DeleteComponent(componentMenu.componentId)}
               >
                 削除
               </button>
-              <button
-                type="button"
-                className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-100"
-                onClick={() =>
-                  saveConnectedComponent(
-                    elementMenu.targetType === "node"
-                      ? elementMenu.id
-                      : (liveEdges.find((edge) => edge.id === elementMenu.id)
-                          ?.source as string),
-                  )
-                }
-              >
-                コンポーネントとして追加
-              </button>
             </div>
           )}
-        </div>
+        </aside>
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          {!isEmptyWorkspace && (
+            <div className="flex h-[10vh] shrink-0 items-center gap-4 overflow-x-auto border-b border-gray-300 bg-gray-200 px-4">
+              {TOOLBAR_ITEMS.map((item) => (
+                <div
+                  key={item.type}
+                  title={item.label}
+                  className="inline-flex h-[8vh] w-[10vh] shrink-0 cursor-grab flex-col items-center justify-center rounded p-2 transition-colors hover:bg-gray-300 active:cursor-grabbing"
+                  draggable
+                  onDragStart={(e) => onDragStart(e, item.type)}
+                >
+                  {item.icon ? (
+                    <img
+                      src={item.icon}
+                      alt={item.label}
+                      className="w-full h-full object-contain pointer-events-none"
+                      draggable={false}
+                    />
+                  ) : (
+                    item.preview
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {isEmptyWorkspace ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-gray-500">
+              回路が開かれていません
+            </div>
+          ) : (
+            <div
+              className="relative min-h-0 flex-1"
+              onDragOver={onDragOver}
+              onDrop={onDrop}
+            >
+              <ReactFlow
+                nodeTypes={nodeTypes}
+                nodes={renderedNodes}
+                edges={liveEdges}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onConnect={onConnect}
+                onNodeContextMenu={onNodeContextMenu}
+                onEdgeContextMenu={onEdgeContextMenu}
+                onPaneClick={() => {
+                  setElementMenu(null);
+                  setComponentMenu(null);
+                }}
+                fitView
+                fitViewOptions={{ padding: 0.2 }}
+              ></ReactFlow>
+              {elementMenu && (
+                <div
+                  className="fixed z-[1000] min-w-48 rounded border border-gray-300 bg-white py-1 shadow-lg"
+                  style={{ left: elementMenu.x, top: elementMenu.y }}
+                  onContextMenu={(event) => event.preventDefault()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {elementMenu.targetType === "node" &&
+                    renderedNodes.find(
+                      (node) =>
+                        node.id === elementMenu.id && node.type === "clock"
+                    ) && (
+                      <form
+                        className="border-b border-gray-200 px-3 py-2"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const hz = Number(clockHzDraft);
+                          if (!Number.isFinite(hz) || hz <= 0) return;
+                          setNodes((currentNodes) =>
+                            currentNodes.map((node) =>
+                              node.id === elementMenu.id
+                                ? {
+                                    ...node,
+                                    data: {
+                                      ...node.data,
+                                      hz: Math.min(100, Math.max(0.1, hz)),
+                                    },
+                                  }
+                                : node
+                            )
+                          );
+                          setElementMenu(null);
+                        }}
+                      >
+                        <label className="mb-1 block text-xs font-medium text-gray-700">
+                          周波数 (Hz)
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="number"
+                            min="0.1"
+                            max="100"
+                            step="0.1"
+                            value={clockHzDraft}
+                            onChange={(event) =>
+                              setClockHzDraft(event.target.value)
+                            }
+                            className="nodrag w-24 rounded border border-gray-300 px-2 py-1 text-sm"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded bg-gray-800 px-2 py-1 text-xs text-white hover:bg-gray-700"
+                          >
+                            OK
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  <button
+                    type="button"
+                    className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-100"
+                    onClick={() => {
+                      // react flowの画面内から、選択したノードまたはエッジのみ削除
+                      deleteElements({
+                        nodes:
+                          elementMenu.targetType === "node"
+                            ? renderedNodes.filter(
+                                (node) => node.id === elementMenu.id
+                              )
+                            : [],
+                        edges:
+                          elementMenu.targetType === "edge"
+                            ? liveEdges.filter(
+                                (edge) => edge.id === elementMenu.id
+                              )
+                            : [],
+                      });
+                      setElementMenu(null);
+                    }}
+                  >
+                    削除
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-100"
+                    onClick={() =>
+                      saveConnectedComponent(
+                        elementMenu.targetType === "node"
+                          ? elementMenu.id
+                          : (liveEdges.find(
+                              (edge) => edge.id === elementMenu.id
+                            )?.source as string)
+                      )
+                    }
+                  >
+                    コンポーネントとして追加
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
       </div>
     </CircuitContext.Provider>
   );
