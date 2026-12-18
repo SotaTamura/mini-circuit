@@ -104,6 +104,7 @@ const NODE_DIMENSIONS: Record<string, { width: number; height: number }> = {
 const DEFAULT_DIMENSION = { width: 148.5, height: 108 };
 const COMPONENT_DIMENSION = { width: 132, height: 132 };
 const WORKSPACE_STORAGE_KEY = "circuit-workspace-pages-v2";
+const COMPONENT_ORDER_DRAG_TYPE = "application/x-circuit-component-order";
 
 const initialSimulation = simulateCircuitWithComponents([], []);
 
@@ -373,6 +374,10 @@ function CircuitFlow() {
     x: number;
     y: number;
     componentId: string;
+  } | null>(null);
+  const [componentDropTarget, setComponentDropTarget] = useState<{
+    id: string;
+    side: "before" | "after";
   } | null>(null);
   const [elementMenu, setElementMenu] = useState<{
     x: number;
@@ -856,7 +861,59 @@ function CircuitFlow() {
             {liveSavedComponents.map((component) => (
               <div
                 key={component.id}
-                className={`mb-1 flex items-center rounded hover:bg-gray-200 ${activePageId === component.id ? "bg-gray-200" : ""}`}
+                className={`relative mb-1 flex items-center rounded hover:bg-gray-200 ${activePageId === component.id ? "bg-gray-200" : ""} ${componentDropTarget?.id === component.id && componentDropTarget.side === "before" ? "before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-indigo-500" : ""} ${componentDropTarget?.id === component.id && componentDropTarget.side === "after" ? "after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-indigo-500" : ""}`}
+                onDragOver={(event) => {
+                  if (
+                    !event.dataTransfer.types.includes(
+                      COMPONENT_ORDER_DRAG_TYPE
+                    )
+                  )
+                    return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  const side =
+                    event.clientY < bounds.top + bounds.height / 2
+                      ? "before"
+                      : "after";
+                  setComponentDropTarget((current) =>
+                    current?.id === component.id && current.side === side
+                      ? current
+                      : { id: component.id, side }
+                  );
+                }}
+                onDrop={(event) => {
+                  const draggedId = event.dataTransfer.getData(
+                    COMPONENT_ORDER_DRAG_TYPE
+                  );
+                  if (!draggedId) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  const insertAfter =
+                    event.clientY >= bounds.top + bounds.height / 2;
+                  setSavedComponents((current) => {
+                    const fromIndex = current.findIndex(
+                      (item) => item.id === draggedId
+                    );
+                    const targetIndex = current.findIndex(
+                      (item) => item.id === component.id
+                    );
+                    if (
+                      fromIndex < 0 ||
+                      targetIndex < 0 ||
+                      fromIndex === targetIndex
+                    )
+                      return current;
+                    const next = [...current];
+                    const [moved] = next.splice(fromIndex, 1);
+                    let insertIndex = targetIndex + (insertAfter ? 1 : 0);
+                    if (fromIndex < insertIndex) insertIndex -= 1;
+                    next.splice(insertIndex, 0, moved);
+                    return next;
+                  });
+                  setComponentDropTarget(null);
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   setComponentMenu({
@@ -868,7 +925,7 @@ function CircuitFlow() {
               >
                 <input
                   aria-label={`${component.name} の名前`}
-                  className="nodrag min-w-0 flex-none w-40 rounded bg-transparent px-3 py-2 text-left text-sm text-gray-700 outline-none focus:bg-white focus:ring-1 focus:ring-indigo-400"
+                  className="nodrag min-w-0 flex-2 rounded bg-transparent px-2 py-2 text-left text-sm text-gray-700 outline-none focus:bg-white focus:ring-1 focus:ring-indigo-400"
                   value={component.name}
                   onChange={(event) =>
                     renameComponent(component.id, event.target.value)
@@ -882,20 +939,12 @@ function CircuitFlow() {
                 />
                 <button
                   type="button"
-                  aria-label={`${component.name} をドラッグして配置`}
-                  className="nodrag shrink-0 cursor-grab flex-1 px-2 py-2 text-gray-500 hover:text-gray-800 active:cursor-grabbing"
-                  draggable={activePageId !== component.id}
-                  title={
-                    activePageId === component.id
-                      ? "編集中"
-                      : "ドラッグして配置"
-                  }
+                  aria-label={`${component.name} をドラッグして配置または並び替え`}
+                  className="nodrag flex-1 cursor-grab px-2 py-2 text-gray-500 hover:text-gray-800 active:cursor-grabbing"
+                  draggable
+                  title="ドラッグしてキャンバスに配置、または一覧内で並び替え"
                   onClick={() => openPage(component.id)}
                   onDragStart={(event) => {
-                    if (activePageId === component.id) {
-                      event.preventDefault();
-                      return;
-                    }
                     const row = event.currentTarget.parentElement;
                     if (row) {
                       const bounds = row.getBoundingClientRect();
@@ -906,7 +955,12 @@ function CircuitFlow() {
                       );
                     }
                     onDragStart(event, `component:${component.id}`);
+                    event.dataTransfer.setData(
+                      COMPONENT_ORDER_DRAG_TYPE,
+                      component.id
+                    );
                   }}
+                  onDragEnd={() => setComponentDropTarget(null)}
                 ></button>
               </div>
             ))}
