@@ -31,6 +31,7 @@ import {
 import { InputNode, OutputNode } from "./elements/io-node";
 import { ClockNode } from "./elements/clock-node";
 import { ComponentNode, type SavedComponent } from "./elements/component-node";
+import { DEFAULT_SAVED_COMPONENTS } from "./default-components";
 import { simulateCircuitWithComponents } from "./utils/circuit";
 import { CircuitContext } from "./context/circuit-context";
 
@@ -103,7 +104,7 @@ const NODE_DIMENSIONS: Record<string, { width: number; height: number }> = {
 };
 const DEFAULT_DIMENSION = { width: 148.5, height: 108 };
 const COMPONENT_DIMENSION = { width: 132, height: 132 };
-const WORKSPACE_STORAGE_KEY = "circuit-workspace-pages-v2";
+const WORKSPACE_STORAGE_KEY = "circuit-workspace-pages";
 const COMPONENT_ORDER_DRAG_TYPE = "application/x-circuit-component-order";
 
 const initialSimulation = simulateCircuitWithComponents([], []);
@@ -113,11 +114,47 @@ type PersistedWorkspace = {
   edges: Edge[];
   rootNodes: Node[];
   rootEdges: Edge[];
-  rootLastOutputs: [string, boolean][];
   activePageId: string | null;
   savedComponents: SavedComponent[];
-  lastOutputs: [string, boolean][];
 };
+
+function clearNodeRuntimeState(nodes: Node[]): Node[] {
+  return nodes.map((node) => {
+    const data = { ...node.data };
+    delete data.value;
+    delete data.isOscillating;
+    if (data.component && typeof data.component === "object") {
+      data.component = clearComponentRuntimeState(
+        data.component as SavedComponent
+      );
+    }
+    return { ...node, data, selected: false, dragging: false };
+  });
+}
+
+function clearComponentRuntimeState(component: SavedComponent): SavedComponent {
+  const cleaned: SavedComponent = {
+    ...component,
+    nodes: clearNodeRuntimeState(component.nodes),
+    edges: component.edges.map((edge) => {
+      const cleanEdge = { ...edge };
+      delete cleanEdge.style;
+      delete cleanEdge.className;
+      return cleanEdge;
+    }),
+  };
+  delete cleaned.lastOutputs;
+  return cleaned;
+}
+
+function clearEdgeRuntimeState(edges: Edge[]): Edge[] {
+  return edges.map((edge) => {
+    const cleanEdge = { ...edge };
+    delete cleanEdge.style;
+    delete cleanEdge.className;
+    return cleanEdge;
+  });
+}
 
 function loadWorkspace(): PersistedWorkspace {
   const emptyWorkspace = {
@@ -125,10 +162,8 @@ function loadWorkspace(): PersistedWorkspace {
     edges: initialSimulation.edges,
     rootNodes: initialSimulation.nodes,
     rootEdges: initialSimulation.edges,
-    rootLastOutputs: [],
     activePageId: null,
-    savedComponents: [] as SavedComponent[],
-    lastOutputs: [] as [string, boolean][],
+    savedComponents: DEFAULT_SAVED_COMPONENTS,
   };
   try {
     const storedWorkspace = localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -136,28 +171,24 @@ function loadWorkspace(): PersistedWorkspace {
       const parsed = JSON.parse(storedWorkspace) as Partial<PersistedWorkspace>;
       return {
         nodes: Array.isArray(parsed.nodes)
-          ? parsed.nodes
+          ? clearNodeRuntimeState(parsed.nodes)
           : emptyWorkspace.nodes,
         edges: Array.isArray(parsed.edges)
-          ? parsed.edges
+          ? clearEdgeRuntimeState(parsed.edges)
           : emptyWorkspace.edges,
         rootNodes: Array.isArray(parsed.rootNodes)
-          ? parsed.rootNodes
+          ? clearNodeRuntimeState(parsed.rootNodes)
           : emptyWorkspace.rootNodes,
         rootEdges: Array.isArray(parsed.rootEdges)
-          ? parsed.rootEdges
+          ? clearEdgeRuntimeState(parsed.rootEdges)
           : emptyWorkspace.rootEdges,
-        rootLastOutputs: Array.isArray(parsed.rootLastOutputs)
-          ? parsed.rootLastOutputs
-          : [],
         activePageId:
           typeof parsed.activePageId === "string" ? parsed.activePageId : null,
         savedComponents: Array.isArray(parsed.savedComponents)
-          ? parsed.savedComponents
+          ? parsed.savedComponents.map((component) =>
+              clearComponentRuntimeState(component)
+            )
           : emptyWorkspace.savedComponents,
-        lastOutputs: Array.isArray(parsed.lastOutputs)
-          ? parsed.lastOutputs
-          : [],
       };
     }
 
@@ -334,7 +365,7 @@ function CircuitFlow() {
   const [rootGraph, setRootGraph] = useState({
     nodes: initialWorkspace.rootNodes,
     edges: initialWorkspace.rootEdges,
-    lastOutputs: initialWorkspace.rootLastOutputs,
+    lastOutputs: [] as [string, boolean][],
   });
   const [nodes, setNodes] = useState<Node[]>(
     initialActivePageId ? initialWorkspace.nodes : initialWorkspace.rootNodes
@@ -386,13 +417,7 @@ function CircuitFlow() {
     id: string;
   } | null>(null);
   const [clockHzDraft, setClockHzDraft] = useState("1");
-  const lastOutputsRef = useRef<Map<string, boolean>>(
-    new Map(
-      initialActivePageId
-        ? initialWorkspace.lastOutputs
-        : initialWorkspace.rootLastOutputs
-    )
-  );
+  const lastOutputsRef = useRef<Map<string, boolean>>(new Map());
   const { deleteElements, screenToFlowPosition } = useReactFlow();
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -407,21 +432,16 @@ function CircuitFlow() {
 
   useEffect(() => {
     const workspace: PersistedWorkspace = {
-      nodes: renderedNodes.map((node) => ({
-        ...node,
-        selected: false,
-        dragging: false,
-      })),
-      edges: liveEdges,
-      rootNodes: activePageId === null ? renderedNodes : rootGraph.nodes,
-      rootEdges: activePageId === null ? liveEdges : rootGraph.edges,
-      rootLastOutputs:
-        activePageId === null
-          ? Array.from(lastOutputsRef.current.entries())
-          : rootGraph.lastOutputs,
+      nodes: clearNodeRuntimeState(renderedNodes),
+      edges: clearEdgeRuntimeState(liveEdges),
+      rootNodes: clearNodeRuntimeState(
+        activePageId === null ? renderedNodes : rootGraph.nodes
+      ),
+      rootEdges: clearEdgeRuntimeState(
+        activePageId === null ? liveEdges : rootGraph.edges
+      ),
       activePageId,
-      savedComponents: liveSavedComponents,
-      lastOutputs: Array.from(lastOutputsRef.current.entries()),
+      savedComponents: liveSavedComponents.map(clearComponentRuntimeState),
     };
     localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspace));
   }, [activePageId, liveEdges, liveSavedComponents, renderedNodes, rootGraph]);
@@ -940,7 +960,7 @@ function CircuitFlow() {
                 <button
                   type="button"
                   aria-label={`${component.name} をドラッグして配置または並び替え`}
-                  className="nodrag flex-1 cursor-grab px-2 py-2 text-gray-500 hover:text-gray-800 active:cursor-grabbing"
+                  className="nodrag flex-1 cursor-grab px-2 py-5 text-gray-500 hover:text-gray-800 active:cursor-grabbing"
                   draggable
                   title="ドラッグしてキャンバスに配置、または一覧内で並び替え"
                   onClick={() => openPage(component.id)}

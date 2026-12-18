@@ -1,0 +1,557 @@
+import type { SavedComponent } from "./elements/component-node";
+
+const halfAdder: SavedComponent = {
+  id: "component_1797579880226_q3b4qu",
+  name: "Half Adder",
+  nodes: [
+    {
+      id: "input_32",
+      type: "input",
+      position: { x: 144.86767517499936, y: 103.91534442537238 },
+      data: { label: "A" },
+    },
+    {
+      id: "input_33",
+      type: "input",
+      position: { x: 148.3608613089548, y: 210.31087430932783 },
+      data: { label: "B" },
+    },
+    {
+      id: "and_34",
+      type: "and",
+      position: { x: 285.009470852616, y: 86.29683781007387 },
+      data: {},
+    },
+    {
+      id: "xor_35",
+      type: "xor",
+      position: { x: 278.94691975672043, y: 195.42275753619478 },
+      data: {},
+    },
+    {
+      id: "output_36",
+      type: "output",
+      position: { x: 411.7117737903041, y: 96.76195094552135 },
+      data: { label: "C" },
+    },
+    {
+      id: "output_37",
+      type: "output",
+      position: { x: 411.7117737903041, y: 211.95042176753788 },
+      data: { label: "S" },
+    },
+  ],
+  edges: [
+    {
+      id: "xy-edge__input_32output-and_34input",
+      source: "input_32",
+      sourceHandle: "output",
+      target: "and_34",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__input_33output-and_34input",
+      source: "input_33",
+      sourceHandle: "output",
+      target: "and_34",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__input_32output-xor_35input",
+      source: "input_32",
+      sourceHandle: "output",
+      target: "xor_35",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__input_33output-xor_35input",
+      source: "input_33",
+      sourceHandle: "output",
+      target: "xor_35",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__and_34output-output_36input",
+      source: "and_34",
+      sourceHandle: "output",
+      target: "output_36",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__xor_35output-output_37input",
+      source: "xor_35",
+      sourceHandle: "output",
+      target: "output_37",
+      targetHandle: "input",
+    },
+  ],
+  inputs: [
+    { id: "input_32", label: "A" },
+    { id: "input_33", label: "B" },
+  ],
+  outputs: [
+    { id: "output_36", label: "C" },
+    { id: "output_37", label: "S" },
+  ],
+};
+
+const fullAdder: SavedComponent = {
+  id: "component_1797579950257_a5pp1v",
+  name: "Full Adder",
+  nodes: [
+    {
+      id: "component_38",
+      type: "component",
+      position: { x: 271.70373362276507, y: 117.40831226977596 },
+      data: { component: halfAdder },
+    },
+    {
+      id: "component_39",
+      type: "component",
+      position: { x: 446.84409861530463, y: 190.83254220895603 },
+      data: { component: halfAdder },
+    },
+    {
+      id: "input_40",
+      type: "input",
+      position: { x: 129.46633943694204, y: 125.72747284813371 },
+      data: { label: "A" },
+    },
+    {
+      id: "input_41",
+      type: "input",
+      position: { x: 130.81357301380774, y: 199.1517027873138 },
+      data: { label: "B" },
+    },
+    {
+      id: "or_42",
+      type: "or",
+      position: { x: 606.3246789350832, y: 113.91512613582051 },
+      data: {},
+    },
+    {
+      id: "output_43",
+      type: "output",
+      position: { x: 714.8393285850844, y: 123.70662248283514 },
+      data: { label: "C" },
+    },
+    {
+      id: "output_44",
+      type: "output",
+      position: { x: 720.2282628925471, y: 251.02019549664288 },
+      data: { label: "S" },
+    },
+    {
+      id: "input_45",
+      type: "input",
+      position: { x: 128.7927226485092, y: 275.94401666865815 },
+      data: { label: "C" },
+    },
+  ],
+  edges: [
+    {
+      id: "xy-edge__input_40output-component_38input:input_32",
+      source: "input_40",
+      sourceHandle: "output",
+      target: "component_38",
+      targetHandle: "input:input_32",
+    },
+    {
+      id: "xy-edge__input_41output-component_38input:input_33",
+      source: "input_41",
+      sourceHandle: "output",
+      target: "component_38",
+      targetHandle: "input:input_33",
+    },
+    {
+      id: "xy-edge__component_38output:output_37-component_39input:input_32",
+      source: "component_38",
+      sourceHandle: "output:output_37",
+      target: "component_39",
+      targetHandle: "input:input_32",
+    },
+    {
+      id: "xy-edge__component_38output:output_36-or_42input",
+      source: "component_38",
+      sourceHandle: "output:output_36",
+      target: "or_42",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__component_39output:output_36-or_42input",
+      source: "component_39",
+      sourceHandle: "output:output_36",
+      target: "or_42",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__or_42output-output_43input",
+      source: "or_42",
+      sourceHandle: "output",
+      target: "output_43",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__component_39output:output_37-output_44input",
+      source: "component_39",
+      sourceHandle: "output:output_37",
+      target: "output_44",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__input_45output-component_39input:input_33",
+      source: "input_45",
+      sourceHandle: "output",
+      target: "component_39",
+      targetHandle: "input:input_33",
+    },
+  ],
+  inputs: [
+    { id: "input_40", label: "A" },
+    { id: "input_41", label: "B" },
+    { id: "input_45", label: "C" },
+  ],
+  outputs: [
+    { id: "output_43", label: "C" },
+    { id: "output_44", label: "S" },
+  ],
+};
+
+const latch: SavedComponent = {
+  id: "component_1796739641015_lhubvm",
+  name: "LATCH",
+  nodes: [
+    {
+      id: "nor_1",
+      type: "nor",
+      position: { x: 392.60817490476177, y: 103.55066155462148 },
+      data: {},
+    },
+    {
+      id: "nor_2",
+      type: "nor",
+      position: { x: 397, y: 217.20703125 },
+      data: {},
+    },
+    {
+      id: "input_3",
+      type: "input",
+      position: { x: 246.14409528011151, y: 118.77887200069955 },
+      data: { label: "R" },
+    },
+    {
+      id: "input_4",
+      type: "input",
+      position: { x: 252.53457839355696, y: 227.4170849292717 },
+      data: { label: "S" },
+    },
+    {
+      id: "output_5",
+      type: "output",
+      position: { x: 577.02910982073, y: 115.93865728361271 },
+      data: { label: "Q" },
+    },
+    {
+      id: "output_6",
+      type: "output",
+      position: { x: 558.5677141596655, y: 227.4170849292717 },
+      data: { label: "Q#" },
+    },
+  ],
+  edges: [
+    {
+      id: "xy-edge__input_3output-nor_1input",
+      source: "input_3",
+      sourceHandle: "output",
+      target: "nor_1",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__input_4output-nor_2input",
+      source: "input_4",
+      sourceHandle: "output",
+      target: "nor_2",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__nor_1output-output_5input",
+      source: "nor_1",
+      sourceHandle: "output",
+      target: "output_5",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__nor_2output-output_6input",
+      source: "nor_2",
+      sourceHandle: "output",
+      target: "output_6",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__nor_1output-nor_2input",
+      source: "nor_1",
+      sourceHandle: "output",
+      target: "nor_2",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__nor_2output-nor_1input",
+      source: "nor_2",
+      sourceHandle: "output",
+      target: "nor_1",
+      targetHandle: "input",
+    },
+  ],
+  inputs: [
+    { id: "input_3", label: "R" },
+    { id: "input_4", label: "S" },
+  ],
+  outputs: [
+    { id: "output_5", label: "Q" },
+    { id: "output_6", label: "Q#" },
+  ],
+};
+
+const dLatch: SavedComponent = {
+  id: "component_1797576134789_m9abkw",
+  name: "D LATCH",
+  nodes: [
+    {
+      id: "component_7",
+      type: "component",
+      position: { x: 376.27569944752804, y: 169.5057781480252 },
+      data: { component: latch },
+    },
+    {
+      id: "clock_8",
+      type: "clock",
+      position: { x: 134.36201455470632, y: 157.97028704941798 },
+      data: { hz: 1 },
+    },
+    {
+      id: "input_9",
+      type: "input",
+      position: { x: 119.97094885445631, y: 273.2774986464181 },
+      data: { label: "D" },
+    },
+    {
+      id: "and_11",
+      type: "and",
+      position: { x: 266.44553685017075, y: 125.2248772494894 },
+      data: {},
+    },
+    {
+      id: "and_12",
+      type: "and",
+      position: { x: 280.1725858498137, y: 240.53208884648956 },
+      data: {},
+    },
+    {
+      id: "output_13",
+      type: "output",
+      position: { x: 541.3913531434924, y: 151.10676254959654 },
+      data: { label: "Q" },
+    },
+    {
+      id: "output_14",
+      type: "output",
+      position: { x: 545.5094678433853, y: 234.84176144741804 },
+      data: { label: "Q#" },
+    },
+    {
+      id: "not_15",
+      type: "not",
+      position: { x: 206.04652125174212, y: 196.60553204763232 },
+      data: {},
+    },
+  ],
+  edges: [
+    {
+      id: "xy-edge__and_11output-component_7input:input_3",
+      source: "and_11",
+      sourceHandle: "output",
+      target: "component_7",
+      targetHandle: "input:input_3",
+    },
+    {
+      id: "xy-edge__and_12output-component_7input:input_4",
+      source: "and_12",
+      sourceHandle: "output",
+      target: "component_7",
+      targetHandle: "input:input_4",
+    },
+    {
+      id: "xy-edge__input_9output-and_12input",
+      source: "input_9",
+      sourceHandle: "output",
+      target: "and_12",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__input_9output-not_15input",
+      source: "input_9",
+      sourceHandle: "output",
+      target: "not_15",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__not_15output-and_11input",
+      source: "not_15",
+      sourceHandle: "output",
+      target: "and_11",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__clock_8output-and_11input",
+      source: "clock_8",
+      sourceHandle: "output",
+      target: "and_11",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__clock_8output-and_12input",
+      source: "clock_8",
+      sourceHandle: "output",
+      target: "and_12",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__component_7output:output_5-output_13input",
+      source: "component_7",
+      sourceHandle: "output:output_5",
+      target: "output_13",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__component_7output:output_6-output_14input",
+      source: "component_7",
+      sourceHandle: "output:output_6",
+      target: "output_14",
+      targetHandle: "input",
+    },
+  ],
+  inputs: [
+    { id: "clock_8", label: "CLK" },
+    { id: "input_9", label: "D" },
+  ],
+  outputs: [
+    { id: "output_13", label: "Q" },
+    { id: "output_14", label: "Q#" },
+  ],
+};
+
+const dFlipFlop: SavedComponent = {
+  id: "component_1797576387821_ycge5d",
+  name: "D Flip-Flop",
+  nodes: [
+    {
+      id: "clock_16",
+      type: "clock",
+      position: { x: 758.9427440384569, y: 46.78119015231073 },
+      data: { hz: 1 },
+    },
+    {
+      id: "component_17",
+      type: "component",
+      position: { x: 611.0082373414211, y: 217.55044964677523 },
+      data: { component: dLatch },
+    },
+    {
+      id: "component_18",
+      type: "component",
+      position: { x: 930.4488544232303, y: 216.3986784568566 },
+      data: { component: dLatch },
+    },
+    {
+      id: "input_19",
+      type: "input",
+      position: { x: 429.1757178321261, y: 220.66798519821452 },
+      data: { label: "D" },
+    },
+    {
+      id: "not_20",
+      type: "not",
+      position: { x: 765.1938624457066, y: 112.40922641184166 },
+      data: {},
+    },
+    {
+      id: "output_21",
+      type: "output",
+      position: { x: 1116.6747063102623, y: 233.29036564762953 },
+      data: { label: "Q" },
+    },
+    {
+      id: "output_22",
+      type: "output",
+      position: { x: 1120.0406744301063, y: 289.6703316550164 },
+      data: { label: "Q#" },
+    },
+  ],
+  edges: [
+    {
+      id: "xy-edge__clock_16output-component_18input:clock_8",
+      source: "clock_16",
+      sourceHandle: "output",
+      target: "component_18",
+      targetHandle: "input:clock_8",
+    },
+    {
+      id: "xy-edge__clock_16output-not_20input",
+      source: "clock_16",
+      sourceHandle: "output",
+      target: "not_20",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__not_20output-component_17input:clock_8",
+      source: "not_20",
+      sourceHandle: "output",
+      target: "component_17",
+      targetHandle: "input:clock_8",
+    },
+    {
+      id: "xy-edge__input_19output-component_17input:input_9",
+      source: "input_19",
+      sourceHandle: "output",
+      target: "component_17",
+      targetHandle: "input:input_9",
+    },
+    {
+      id: "xy-edge__component_17output:output_13-component_18input:input_9",
+      source: "component_17",
+      sourceHandle: "output:output_13",
+      target: "component_18",
+      targetHandle: "input:input_9",
+    },
+    {
+      id: "xy-edge__component_18output:output_13-output_21input",
+      source: "component_18",
+      sourceHandle: "output:output_13",
+      target: "output_21",
+      targetHandle: "input",
+    },
+    {
+      id: "xy-edge__component_18output:output_14-output_22input",
+      source: "component_18",
+      sourceHandle: "output:output_14",
+      target: "output_22",
+      targetHandle: "input",
+    },
+  ],
+  inputs: [
+    { id: "clock_16", label: "CLK" },
+    { id: "input_19", label: "D" },
+  ],
+  outputs: [
+    { id: "output_21", label: "Q" },
+    { id: "output_22", label: "Q#" },
+  ],
+};
+
+export const DEFAULT_SAVED_COMPONENTS = [
+  halfAdder,
+  fullAdder,
+  latch,
+  dLatch,
+  dFlipFlop,
+];

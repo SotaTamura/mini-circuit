@@ -1,5 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { Handle, Position } from "@xyflow/react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  Handle,
+  Position,
+  useUpdateNodeInternals,
+  type NodeProps,
+} from "@xyflow/react";
 import andIcon from "../assets/and.svg";
 import orIcon from "../assets/or.svg";
 import notIcon from "../assets/not.svg";
@@ -9,22 +14,38 @@ import xorIcon from "../assets/xor.svg";
 import xnorIcon from "../assets/xnor.svg";
 
 type GateNodeProps = {
+  id: string;
   icon: string;
   curvedInput?: boolean;
 };
 
-export default function GateNode({ icon, curvedInput = false }: GateNodeProps) {
+export default function GateNode({ id, icon, curvedInput = false }: GateNodeProps) {
   const nodeRef = useRef<HTMLDivElement>(null);
   const iconRef = useRef<HTMLImageElement>(null);
   const [iconOffset, setIconOffset] = useState(0);
+  const updateNodeInternals = useUpdateNodeInternals();
 
-  useLayoutEffect(() => {
+  const measureIcon = useCallback(() => {
     const node = nodeRef.current;
     const symbol = iconRef.current;
-    if (node && symbol) {
-      setIconOffset((node.clientWidth - symbol.clientWidth) / 2);
-    }
-  }, [icon]);
+    if (!node || !symbol || symbol.clientWidth === 0) return;
+    const nextOffset = (node.clientWidth - symbol.clientWidth) / 2;
+    setIconOffset((current) =>
+      Math.abs(current - nextOffset) < 0.5 ? current : nextOffset,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    measureIcon();
+    const observer = new ResizeObserver(measureIcon);
+    if (nodeRef.current) observer.observe(nodeRef.current);
+    if (iconRef.current) observer.observe(iconRef.current);
+    return () => observer.disconnect();
+  }, [icon, measureIcon]);
+
+  useLayoutEffect(() => {
+    updateNodeInternals(id);
+  }, [id, iconOffset, updateNodeInternals]);
 
   return (
     <div
@@ -46,6 +67,7 @@ export default function GateNode({ icon, curvedInput = false }: GateNodeProps) {
         src={icon}
         alt=""
         draggable={false}
+        onLoad={measureIcon}
       />
       <Handle
         type="source"
@@ -57,24 +79,24 @@ export default function GateNode({ icon, curvedInput = false }: GateNodeProps) {
   );
 }
 
-export function AndNode() {
-  return <GateNode icon={andIcon} />;
+export function AndNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={andIcon} />;
 }
-export function OrNode() {
-  return <GateNode icon={orIcon} curvedInput />;
+export function OrNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={orIcon} curvedInput />;
 }
-export function NotNode() {
-  return <GateNode icon={notIcon} />;
+export function NotNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={notIcon} />;
 }
-export function NandNode() {
-  return <GateNode icon={nandIcon} />;
+export function NandNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={nandIcon} />;
 }
-export function NorNode() {
-  return <GateNode icon={norIcon} curvedInput />;
+export function NorNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={norIcon} curvedInput />;
 }
-export function XorNode() {
-  return <GateNode icon={xorIcon} curvedInput />;
+export function XorNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={xorIcon} curvedInput />;
 }
-export function XnorNode() {
-  return <GateNode icon={xnorIcon} curvedInput />;
+export function XnorNode(props: NodeProps) {
+  return <GateNode id={props.id} icon={xnorIcon} curvedInput />;
 }
